@@ -11,8 +11,9 @@ Disallow: /auth/
 Sitemap: ${url}/sitemap.xml
 `;
 
-export const sitemapXml = url => `<?xml version="1.0" encoding="UTF-8"?>
+// lastmod is the build date: every deploy rebuilds these pages.
+export const sitemapXml = (url, lastmod = new Date().toISOString().slice(0, 10)) => `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${PUBLIC_PAGES.map(p => `  <url><loc>${url}${p === '/' ? '/' : p}</loc></url>`).join('\n')}
+${PUBLIC_PAGES.map(p => `  <url><loc>${url}${p === '/' ? '/' : p}</loc><lastmod>${lastmod}</lastmod></url>`).join('\n')}
 </urlset>
 `;

@@ -110,7 +110,6 @@ jobs:
           OPERATOR_NAME: ${{ vars.OPERATOR_NAME }}
           OPERATOR_CONTACT: ${{ vars.OPERATOR_CONTACT }}
           OPERATOR_ADDRESS: ${{ vars.OPERATOR_ADDRESS }}
-          GOVERNING_LAW: ${{ vars.GOVERNING_LAW }}
 
       # Functions are deployed only when something under functions/ changed in this push (README
       # edits aside), or when the workflow is run by hand with "Also deploy Cloud Functions" ticked.

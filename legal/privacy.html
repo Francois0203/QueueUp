@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0a0a0b">
   <title>Privacy Policy · QueueUp</title>
+  <meta name="description" content="How QueueUp handles the little personal information it needs to run a party, and your rights under POPIA.">
   <link rel="canonical" href="{{PUBLIC_URL}}/privacy">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/legal.css">
@@ -13,100 +14,137 @@
   <main class="legal">
     <a class="legal-back" href="/">← QueueUp</a>
     <h1>Privacy Policy</h1>
-    <p class="legal-meta">Version {{TERMS_VERSION}}</p>
+    <p class="legal-meta">Last updated {{TERMS_VERSION}}</p>
 
     <div class="legal-summary">
       <b>The short version.</b> No accounts, no ads, no analytics, no trackers, and we never sell data. We keep only what a party needs
       to work, and delete it automatically. Played and dismissed songs go after 3 hours, and whole parties go 48 hours after they're last used,
-      or right away when the host ends them.
+      7 days after they start, or right away when the host ends them. Guests never need to give their name.
     </div>
 
     <h2>1. Who is responsible</h2>
-    <p>{{OPERATOR_NAME}}, {{OPERATOR_ADDRESS}}, is responsible for your personal data on QueueUp (the "controller").
-      Contact: {{OPERATOR_CONTACT}}.</p>
+    <p>{{OPERATOR_NAME}}, {{OPERATOR_ADDRESS}}, South Africa, is the "responsible party" for your personal information on QueueUp under
+      the Protection of Personal Information Act, 2013 (POPIA), and the "controller" under similar laws elsewhere.
+      Our Information Officer is {{OPERATOR_NAME}}. Contact: {{OPERATOR_CONTACT}}.</p>
 
     <h2>2. What we collect</h2>
     <h3>If you're a guest</h3>
     <ul>
       <li><b>A random, anonymous sign-in ID</b> created by Firebase Authentication and kept in your browser's storage. It's how we count your votes once and apply request limits. It isn't linked to your
         identity.</li>
-      <li><b>Your display name</b>, only if you type one. Others at the party may see it next to your requests if the host shows names.</li>
+      <li><b>Your display name</b>, only if you type one. It's optional, and a nickname works just as well. Others at the party may see it
+        next to your requests if the host shows names.</li>
       <li><b>Your song requests, searches and votes</b> for that party.</li>
       <li><b>Technical data</b>: your IP address is used briefly in memory to protect the service, for example to stop people guessing party
-        codes. QueueUp doesn't store it, though our hosting provider may keep standard network logs.</li>
+        codes or PINs. QueueUp doesn't store it, though our hosting provider may keep standard network logs.</li>
+      <li><b>Bot protection</b>: to keep automated abuse out, Google reCAPTCHA (through Firebase App Check) checks your browser when the app
+        loads. Google receives technical data such as your IP address, browser details and how the page is used, under
+        <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google's Privacy Policy</a>.</li>
     </ul>
     <h3>If you're a host</h3>
     <ul>
       <li>Your party name, settings, DJ PIN, and which anonymous sign-in IDs may control your DJ console.</li>
       <li>A record that you accepted the Terms (which version, and when).</li>
+      <li>A count of wrong PIN attempts on your party in the current hour (no IP addresses or IDs), to stop PIN guessing.</li>
       <li>If you connect Spotify: your Spotify developer app's Client ID, access and refresh tokens, your Spotify display name and
         subscription type (used to warn you if queueing needs Premium), what's currently playing, and the next few songs in your
         Spotify queue. Guests at your party see what's playing and those next songs, including ones you added in Spotify yourself.</li>
     </ul>
+    <p>We don't ask for, and you shouldn't enter, special personal information (such as health, religion or beliefs) or contact details
+      in names or song requests.</p>
 
     <h2>3. Why we use it, and our legal basis</h2>
     <ul>
       <li><b>To run your party</b>: show requests, count votes, queue songs and show what's playing. This is necessary to provide the service you
-        asked for.</li>
-      <li><b>To keep QueueUp safe</b>: rate limits, blocking abuse and preventing attacks. This is our legitimate interest in a secure service.</li>
+        asked for (POPIA section 11(1)(b)).</li>
+      <li><b>To keep QueueUp safe</b>: rate limits, bot protection, blocking abuse and preventing attacks. This is our legitimate interest in a
+        secure service (section 11(1)(f)).</li>
       <li><b>To keep a record of the Terms a host accepted</b>: our legitimate interest in being able to show that agreement.</li>
     </ul>
-    <p>We don't use your data for advertising, profiling or automated decisions.</p>
+    <p>We don't use your data for advertising, profiling, direct marketing or automated decisions.</p>
 
-    <h2>4. Cookies and browser storage</h2>
-    <p>We don't use cookies. We only store what's strictly necessary in your browser for QueueUp to work, so we don't show a consent banner.</p>
+    <h2>4. Children</h2>
+    <p>Under POPIA a child is anyone under 18. QueueUp is built so that guests can take part without giving any personal details: the
+      sign-in is anonymous and the name is optional. If you're under 18:</p>
+    <ul>
+      <li>use QueueUp only with the permission of a parent or guardian (the host of a party with under-18 guests is responsible for
+        getting this);</li>
+      <li>leave the name blank or use a nickname, never your full name;</li>
+      <li>don't put anything personal in song requests.</li>
+    </ul>
+    <p>Hosts must be 18 or older. We don't knowingly collect more than the anonymous ID and party activity described above from children.
+      If a parent or guardian believes a child's information is on QueueUp, contact us and we'll delete it. A host can also delete it at once by
+      dismissing the request, blocking the guest or ending the party.</p>
+
+    <h2>5. Cookies and browser storage</h2>
+    <p>We don't use cookies for tracking, and there's no analytics or advertising. We only store what's strictly necessary in your browser for
+      QueueUp to work, so we don't show a consent banner. Google reCAPTCHA may set its own strictly necessary security cookies.</p>
     <table class="legal-table">
       <tr><th>Name</th><th>Type</th><th>Purpose</th><th>Kept for</th></tr>
       <tr><td><code>firebase:authUser:…</code></td><td>Browser storage (IndexedDB)</td><td>Anonymous sign-in ID: counts votes once, applies limits, and recognises a DJ's device</td><td>Until you clear site data</td></tr>
-            <tr><td><code>qu_name</code></td><td>Browser storage</td><td>Remembers the name you typed, on your device only</td><td>Until you clear it</td></tr>
+      <tr><td><code>firebase-app-check-…</code></td><td>Browser storage (IndexedDB)</td><td>Short-lived proof that the browser passed the bot check</td><td>About an hour, renewed while you use the app</td></tr>
+      <tr><td><code>qu_name</code></td><td>Browser storage</td><td>Remembers the name you typed, on your device only</td><td>Until you clear it</td></tr>
       <tr><td><code>qu_parties</code></td><td>Browser storage</td><td>Lets a host get back to parties they started</td><td>Until you clear it</td></tr>
       <tr><td><code>qu_spotify_client_id</code></td><td>Browser storage</td><td>Remembers a host's Spotify Client ID for next time, only if they choose</td><td>Until you clear it</td></tr>
     </table>
 
-    <h2>5. Who we share it with</h2>
+    <h2>6. Who we share it with</h2>
     <ul>
       <li><b>Other people at the party</b> see requests, vote counts and, if the host allows it, names. The host sees all requests.</li>
       <li><b>Spotify</b>, if the host connects it: searches and queue requests go to Spotify through the host's connection. Album artwork is
         loaded straight from Spotify's servers by your browser, so Spotify receives your IP address when artwork is shown. Spotify's use of
         data is covered by <a href="https://www.spotify.com/legal/privacy-policy/" target="_blank" rel="noopener">Spotify's Privacy Policy</a>.</li>
-      <li><b>Our hosting provider</b> ({{HOSTING_PROVIDER}}), which runs QueueUp's website, database, sign-in and server functions for us as a data processor, under Google's data processing terms. Google may log technical data such as IP addresses to operate and secure its services.</li>
+      <li><b>Google</b>, as our operator (data processor): {{HOSTING_PROVIDER}} runs QueueUp's website, database, sign-in, server functions and
+        bot protection for us, under Google's data processing terms. Google may log technical data such as IP addresses to operate and secure
+        its services.</li>
       <li><b>Authorities</b>, only where the law requires it.</li>
     </ul>
     <p>We don't sell personal data or share it for advertising.</p>
 
-    <h2>6. International transfers</h2>
-    <p>Our servers are with {{HOSTING_PROVIDER}}. Spotify operates internationally. Where data leaves your country, we rely on the
-      safeguards the law requires, such as standard contractual clauses.</p>
+    <h2>7. Information sent outside South Africa</h2>
+    <p>QueueUp's data is stored and processed by Google in Belgium (europe-west1), and Google and Spotify operate servers around the world.
+      Under POPIA section 72, we only use providers that are bound by data protection law or binding agreements (such as Google's data
+      processing terms and the EU General Data Protection Regulation) that give protection substantially similar to POPIA. Using QueueUp
+      means your information is processed outside South Africa in this way.</p>
 
-    <h2>7. How long we keep it</h2>
+    <h2>8. How long we keep it</h2>
     <ul>
       <li>Played and dismissed requests: deleted after 3 hours.</li>
-      <li>Whole parties, including requests, names, the PIN and any Spotify tokens: deleted 48 hours after the last activity, or
-        immediately when the host ends the party.</li>
+      <li>Whole parties, including requests, names, the PIN and any Spotify tokens: deleted 48 hours after the last activity, 7 days after the
+        party was created, or immediately when the host ends the party, whichever comes first.</li>
       <li>Disconnecting Spotify deletes the Spotify tokens straight away.</li>
       <li>IP-based security data: held in memory for at most 1 hour, never written to disk by QueueUp.</li>
+      <li>Your anonymous sign-in ID stays in Firebase Authentication until it's deleted; it holds no personal details. Ask us to delete it at any
+        time.</li>
     </ul>
 
-    <h2>8. Security</h2>
-    <p>Stored data is encrypted at rest by our hosting provider, traffic is encrypted in transit (HTTPS), Spotify access tokens are never sent to browsers, and database rules allow browsers to read only what each person may see, and we keep as little as possible. No system is
-      perfectly secure, but we work to protect your data and will tell you, and the relevant authorities, about a breach where the law
-      requires it.</p>
+    <h2>9. Security</h2>
+    <p>Stored data is encrypted at rest by our hosting provider, traffic is encrypted in transit (HTTPS), Spotify tokens are never sent to
+      browsers, database rules allow browsers to read only what each person may see, and every change goes through our server, which checks
+      permissions and limits abuse. No system is perfectly secure, but we work to protect your data. If there's a breach, we'll tell you and the
+      Information Regulator as POPIA section 22 requires.</p>
 
-    <h2>9. Your rights</h2>
-    <p>Depending on where you live, for example under the GDPR, UK GDPR, POPIA or US state laws, you may have the right to access, correct,
-      delete or export your data, to object to or restrict its use, and to complain to your data protection authority.</p>
+    <h2>10. Your rights</h2>
+    <p>Under POPIA you have the right to:</p>
+    <ul>
+      <li>ask whether we hold personal information about you, and for a copy of it;</li>
+      <li>ask us to correct or delete it;</li>
+      <li>object to how we process it;</li>
+      <li>complain to the Information Regulator.</li>
+    </ul>
+    <p>If you live elsewhere, for example in the EU or UK, you have similar rights under your local law.</p>
     <p>You can act on many of these yourself, instantly. Guests can withdraw their requests. Hosts can end a party, which deletes everything,
       and can disconnect Spotify or revoke access at <a href="https://www.spotify.com/account/apps/" target="_blank" rel="noopener">spotify.com/account/apps</a>.
-      For anything else, email {{OPERATOR_CONTACT}}. QueueUp has no accounts, so we may ask for the party code and the name you used, to find
-      your data.</p>
-
-    <h2>10. Children</h2>
-    <p>QueueUp isn't intended for children under 16, and we don't knowingly collect their data.</p>
+      For anything else, contact {{OPERATOR_CONTACT}}. QueueUp has no accounts, so we may ask for the party code and the name you used, to find
+      your data. We'll reply within a reasonable time, and within 30 days.</p>
+    <p>If you're unhappy with how we've handled your information, please tell us first. You can also complain to the
+      <b>Information Regulator (South Africa)</b>: <a href="https://inforegulator.org.za" target="_blank" rel="noopener">inforegulator.org.za</a>,
+      email <a href="mailto:complaints.IR@inforegulator.org.za">complaints.IR@inforegulator.org.za</a>.</p>
 
     <h2>11. Changes</h2>
-    <p>If we change this policy, we'll update the version date above, and we'll make material changes clear on the site.</p>
+    <p>If we change this policy, we'll update the date above, and we'll make material changes clear on the site.</p>
 
-    <footer class="legal-foot"><a href="/terms">Terms of Service</a> · <a href="/">QueueUp</a></footer>
+    <footer class="legal-foot"><a href="/terms">Terms of Service</a> · <a href="/">QueueUp</a> · © {{YEAR}} QueueUp</footer>
   </main>
 </body>
 </html>

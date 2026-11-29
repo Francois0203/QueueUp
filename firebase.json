@@ -9,6 +9,23 @@
         "**/node_modules/**"
       ],
       "trailingSlash": false,
+      "redirects": [
+        {
+          "source": "/index.html",
+          "destination": "/",
+          "type": 301
+        },
+        {
+          "source": "/terms.html",
+          "destination": "/terms",
+          "type": 301
+        },
+        {
+          "source": "/privacy.html",
+          "destination": "/privacy",
+          "type": 301
+        }
+      ],
       "rewrites": [
         {
           "source": "/terms",
@@ -19,7 +36,15 @@
           "destination": "/privacy.html"
         },
         {
-          "source": "**",
+          "source": "/p/**",
+          "destination": "/index.html"
+        },
+        {
+          "source": "/dj/**",
+          "destination": "/index.html"
+        },
+        {
+          "source": "/auth/spotify/callback",
           "destination": "/index.html"
         }
       ],
@@ -39,6 +64,15 @@
             {
               "key": "Cache-Control",
               "value": "public, max-age=31536000, immutable"
+            }
+          ]
+        },
+        {
+          "source": "/@(favicon.svg|apple-touch-icon.png|icon-192.png|icon-512.png|og-image.png|site.webmanifest)",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "public, max-age=86400"
             }
           ]
         },
@@ -86,6 +120,15 @@
         },
         {
           "source": "/p/**",
+          "headers": [
+            {
+              "key": "X-Robots-Tag",
+              "value": "noindex, nofollow"
+            }
+          ]
+        },
+        {
+          "source": "/auth/**",
           "headers": [
             {
               "key": "X-Robots-Tag",

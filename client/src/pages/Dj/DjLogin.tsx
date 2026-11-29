@@ -1,6 +1,6 @@
 import { motion, useAnimate } from 'motion/react';
 import { useState, type FormEvent } from 'react';
-import { Aura, Button, Logo, TextField, useToast } from '../../components';
+import { Aura, Button, Footer, Logo, TextField, useToast } from '../../components';
 import { useDocumentTitle } from '../../hooks';
 import { call, haptics, rise, spring } from '../../lib';
 import styles from './Dj.module.css';
@@ -39,6 +39,7 @@ export function DjLogin({ code, partyName, onSignedIn }: { code: string; partyNa
             aria-label="PIN" autoFocus value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, ''))} />
           <Button type="submit" variant="primary" size="lg" block loading={busy} disabled={pin.length < 4}>Unlock</Button>
           <p className={styles.hint}>No PIN? On the device you're DJing from, open <b>Share</b> and tap <b>Show DJ code</b>, then scan it with this one. The PIN is also under Settings there.</p>
+          <Footer />
         </motion.form>
       </main>
     </>

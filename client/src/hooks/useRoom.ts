@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { collection, doc, onSnapshot, query, where, type DocumentData } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, query, where, type DocumentData } from 'firebase/firestore';
 import type { RoomState, SongRequest, NowPlaying, PartySettings, Track } from '../types';
 import { db, ensureUser, SPOTIFY_REDIRECT_URI } from '../lib';
+
+// Must match the list limit in firestore.rules (the server also caps open requests at 300).
+const LIST_LIMIT = 500;
 
 export type RoomStatus = 'connecting' | 'live' | 'reconnecting' | 'ended';
 
@@ -40,13 +43,13 @@ export function useRoom(code: string, { dj = false, enabled = true } = {}) {
       }, () => setStatus('reconnecting')));
 
       const statuses = dj ? ['pending', 'queued', 'played'] : ['pending', 'queued'];
-      unsubs.push(onSnapshot(query(collection(partyRef, 'requests'), where('status', 'in', statuses)), snap => {
+      unsubs.push(onSnapshot(query(collection(partyRef, 'requests'), where('status', 'in', statuses), limit(LIST_LIMIT)), snap => {
         setRequests(snap.docs.map(d => ({ id: d.id, data: d.data() as RequestDoc })));
       }, () => {}));
 
       if (dj) {
         unsubs.push(onSnapshot(doc(partyRef, 'private', 'dj'), snap => setDjData(snap.data() ?? null), () => setDjData(null)));
-        unsubs.push(onSnapshot(collection(partyRef, 'requestMeta'), snap => {
+        unsubs.push(onSnapshot(query(collection(partyRef, 'requestMeta'), limit(LIST_LIMIT)), snap => {
           setNames(new Map(snap.docs.map(d => [d.id, (d.data().name as string) || ''])));
         }, () => {}));
       }

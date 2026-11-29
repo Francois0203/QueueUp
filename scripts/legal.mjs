@@ -6,7 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-export const TERMS_VERSION = '2026-11-24';
+// Keep in step with TERMS_VERSION in functions/src/ops.js.
+export const TERMS_VERSION = '2026-11-29';
 
 const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -16,13 +17,14 @@ export const publicUrl = (env = process.env) =>
 
 export function operatorDetails(env = process.env) {
   return {
-    OPERATOR_NAME: env.OPERATOR_NAME || '[Operator name]',
-    OPERATOR_CONTACT: env.OPERATOR_CONTACT || '[contact email]',
-    OPERATOR_ADDRESS: env.OPERATOR_ADDRESS || '[postal address]',
-    GOVERNING_LAW: env.GOVERNING_LAW || '[country]',
+    // Obvious placeholders, so a build without the real details is easy to spot.
+    OPERATOR_NAME: env.OPERATOR_NAME || '[[OWNER: legal name]]',
+    OPERATOR_CONTACT: env.OPERATOR_CONTACT || '[[OWNER: contact email and phone]]',
+    OPERATOR_ADDRESS: env.OPERATOR_ADDRESS || '[[OWNER: physical address]]',
     HOSTING_PROVIDER: env.HOSTING_PROVIDER || 'Google Firebase (Google Cloud, europe-west1)',
     PUBLIC_URL: publicUrl(env),
     TERMS_VERSION,
+    YEAR: String(new Date().getFullYear()),
   };
 }
 

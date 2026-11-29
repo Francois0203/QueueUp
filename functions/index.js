@@ -32,6 +32,8 @@ export const api = onCall(
   },
   async request => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Please reload the page.');
+    // Every real call is tiny (a signed track is the largest), so refuse big bodies before any work.
+    if (Number(request.rawRequest?.headers?.['content-length']) > 8192) throw new HttpsError('invalid-argument', 'Request too large.');
     const { op, ...data } = request.data || {};
     const fn = Object.hasOwn(ops, op) ? ops[op] : null;
     if (!fn) throw new HttpsError('invalid-argument', 'Unknown operation.');
@@ -45,4 +47,5 @@ export const api = onCall(
   },
 );
 
-export const cleanup = onSchedule({ schedule: 'every 24 hours', memory: '256MiB', timeoutSeconds: 300 }, cleanupIdleParties);
+// Hourly so a flood of throwaway parties is cleared before it piles up; an empty run costs two reads.
+export const cleanup = onSchedule({ schedule: 'every 1 hours', memory: '256MiB', timeoutSeconds: 300, maxInstances: 1 }, cleanupIdleParties);

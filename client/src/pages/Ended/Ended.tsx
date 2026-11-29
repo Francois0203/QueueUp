@@ -1,5 +1,6 @@
 import { motion } from 'motion/react';
-import { Aura, Button, Logo } from '../../components';
+import { useEffect } from 'react';
+import { Aura, Button, Footer, Logo } from '../../components';
 import { rise, spring } from '../../lib';
 import styles from './Ended.module.css';
 
@@ -14,6 +15,7 @@ export function EndedPage({ title = 'This party has ended', text = 'The code may
           <h1>{title}</h1>
           <p>{text}</p>
           <Button href="/" size="lg">Join another party</Button>
+          <Footer />
         </motion.div>
       </main>
     </>
@@ -21,5 +23,11 @@ export function EndedPage({ title = 'This party has ended', text = 'The code may
 }
 
 export function NotFoundPage() {
+  // Keep unknown addresses out of search results (the server already 404s most of them).
+  useEffect(() => {
+    const meta = Object.assign(document.createElement('meta'), { name: 'robots', content: 'noindex' });
+    document.head.append(meta);
+    return () => meta.remove();
+  }, []);
   return <EndedPage title="Nothing here" text="That page doesn't exist. Check the link, or start from the home page." />;
 }

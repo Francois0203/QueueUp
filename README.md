@@ -94,13 +94,22 @@ test/                  Emulator end-to-end tests + Spotify unit tests
    | `FIREBASE_PROJECT_ID` | Your project ID |
    | `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_APP_ID` | From step 5 |
    | `FIREBASE_APPCHECK_SITE_KEY` | Optional (see App Check below) |
-10. **Repository variables** (same page, Variables tab): `OPERATOR_NAME`, `OPERATOR_CONTACT`, `OPERATOR_ADDRESS`, `GOVERNING_LAW` for the legal pages. `PUBLIC_URL` (the site address, here `https://queueup-party.web.app`). Optional: `ENFORCE_APP_CHECK`.
+10. **Repository variables** (same page, Variables tab): `OPERATOR_NAME`, `OPERATOR_CONTACT`, `OPERATOR_ADDRESS` for the legal pages (the Terms are fixed to South African law). `PUBLIC_URL` (the site address, here `https://queueup-party.web.app`). Optional: `ENFORCE_APP_CHECK`.
 
 After that, every push to `main`:
 1. Type-checks, builds, and runs the full test suite on the emulators.
 2. If the tests pass, deploys the **functions** (only when `functions/` changed), then the **Firestore rules and indexes**, then **Hosting**.
 
 Pull requests run the tests but never deploy. You can also run the workflow by hand from the Actions tab.
+
+### Going live on a custom domain
+
+The public address lives in **one place**: the `PUBLIC_URL` repository variable (and `PUBLIC_URL` in `.env` for local builds). Canonical tags, the sitemap, robots.txt, social-preview tags, QR codes, the legal pages and the Spotify redirect URI are all built from it. When the domain is ready:
+1. Firebase console > Hosting > site `queueup-party` > **Add custom domain**, and follow the DNS steps. Make it the primary domain.
+2. Set `PUBLIC_URL` to `https://your-domain` in GitHub variables (and `.env`), then run the workflow by hand with *Also deploy Cloud Functions* ticked (the functions use it for the Spotify redirect).
+3. Any extra custom domains (say `www.`) can be set to **redirect** to the primary one in the same Hosting screen. The default `*.web.app` / `*.firebaseapp.com` addresses can't be redirected there, but the app forwards visitors from them to `PUBLIC_URL`, and canonical tags point search engines at it.
+4. Add the new domain to the reCAPTCHA Enterprise key's allowed domains, and to `frame-ancestors` in `firebase.json` only if another site should embed it.
+5. Every DJ must add the new redirect URI (`https://your-domain/auth/spotify/callback`) to their Spotify app. Existing connections keep working until they reconnect.
 
 ### Spotify redirect URI
 
@@ -121,7 +130,23 @@ Built to stay within Firebase's free quotas:
 - **Hosting**: 10 GB storage and 360 MB/day transfer free. The app is about 0.5 MB.
 - **Firestore**: 50k reads, 20k writes and 20k deletes a day free. Guests only watch active requests, and the party document is only written when something changes. A busy 50-person party uses roughly 15k reads an hour.
 - **Cloud Functions**: 2M calls a month free. One function, capped at **3 instances**, 256 MiB, 30 s timeout. The DJ console refreshes "now playing" every 5 s, and guests only when a song is overdue.
-- **Cleanup**: a daily job deletes parties idle for 48 hours, so storage stays near zero. Old build images are cleaned up automatically.
+- **Cleanup**: an hourly job deletes parties idle for 48 hours or older than 7 days, so storage stays near zero. Closed requests and the daily party counter are removed by Firestore TTL policies (`expireAt`, set up by the indexes deploy). Old build images are cleaned up automatically.
+
+### Abuse limits (what a bot can cost at most)
+
+Anonymous sign-in is free and unlimited, so every limit assumes a script with endless fresh identities:
+
+| What | Limit |
+|---|---|
+| New parties | 10 an hour per IP and per browser, and **300 a day in total** (Firestore counter, `CREATE_LIMIT_PER_DAY`) |
+| Requests | 10 a minute and 60 an hour per guest, 120 a minute per party, **300 open requests** per party |
+| Votes | 60 a minute per guest, 600 a minute per party |
+| Guest count | 60 joins a minute per IP, 200 per party, 1,000 guests per party (extra guests just aren't counted) |
+| Spotify searches | 40 a minute per guest; **60 a minute per party** reach Spotify (repeats are cached 5 minutes) |
+| DJ PIN | 8 wrong guesses a minute and 40 an hour per IP and per browser, **100 an hour per party** (stored in Firestore, so restarts don't reset it). DJ links still work during a lockout. |
+| Party lifetime | 48 hours idle, 7 days at most |
+| Live lists | Firestore rules refuse request lists without a `limit` of 500 or less |
+| Request size | Calls over 8 KB are refused before any work |
 
 The main risk to the bill is automated abuse of public reads. App Check plus the $1 budget alert cover it.
 
@@ -154,4 +179,4 @@ Terms of Service (`/terms`), Privacy Policy (`/privacy`), a proprietary `LICENSE
 - **Votes are per browser, not per person.** A determined guest can vote again from a private window. That's fine for a party, but not for anything with stakes.
 - **The guest count is "people who joined"**, not "people online right now". Live presence would cost a database write per guest every minute.
 - **The first action after a quiet period can take 1 to 3 seconds**, while the function cold-starts (instances scale to zero to stay free).
-- **Rate limits are kept in each function's memory.** With at most 3 instances they hold within a factor of 3, which is good enough with App Check in front.
+- **Most rate limits are kept in each function's memory.** With at most 3 instances they hold within a factor of 3, which is good enough with App Check in front. The ones that matter for cost or security (daily party cap, PIN lockout) are stored in Firestore.

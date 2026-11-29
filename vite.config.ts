@@ -11,6 +11,8 @@ import { robotsTxt, sitemapXml } from './scripts/seo.mjs';
  * Static pages built from templates: Terms, Privacy, robots.txt and sitemap.xml. Served in dev and
  * written into the build. Also tags the app page with its canonical address for search engines.
  */
+const SOCIAL_DESCRIPTION = 'Song requests for your private party. Guests scan, request and vote. You decide what plays.';
+
 function staticPages(env: Record<string, string>): Plugin {
   const url: string = publicUrl(env);
   const files: Record<string, () => string> = {
@@ -32,7 +34,19 @@ function staticPages(env: Record<string, string>): Plugin {
         res.end(files[file]());
       });
     },
-    transformIndexHtml: () => [{ tag: 'link', attrs: { rel: 'canonical', href: `${url}/` }, injectTo: 'head' }],
+    // Canonical and social-preview tags need absolute URLs, so they're built from the one public address.
+    transformIndexHtml: () => [
+      { tag: 'link', attrs: { rel: 'canonical', href: `${url}/` }, injectTo: 'head' },
+      ...Object.entries({
+        'og:type': 'website', 'og:site_name': 'QueueUp', 'og:title': 'QueueUp: song requests for your party',
+        'og:description': SOCIAL_DESCRIPTION, 'og:url': `${url}/`, 'og:image': `${url}/og-image.png`,
+        'og:image:width': '1200', 'og:image:height': '630', 'og:image:alt': 'QueueUp logo with the tagline: song requests for your private party',
+      }).map(([property, content]) => ({ tag: 'meta', attrs: { property, content }, injectTo: 'head' as const })),
+      ...Object.entries({
+        'twitter:card': 'summary_large_image', 'twitter:title': 'QueueUp: song requests for your party',
+        'twitter:description': SOCIAL_DESCRIPTION, 'twitter:image': `${url}/og-image.png`,
+      }).map(([name, content]) => ({ tag: 'meta', attrs: { name, content }, injectTo: 'head' as const })),
+    ],
     closeBundle() {
       const out = path.resolve(import.meta.dirname, 'client/dist');
       for (const [f, render] of Object.entries(files)) fs.writeFileSync(path.join(out, f), render());

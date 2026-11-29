@@ -41,6 +41,7 @@ async function browser() {
     body: JSON.stringify({ fields: { hacked: { booleanValue: true } } }),
   })).status;
   call.uid = localId;
+  call.token = idToken;
   return call;
 }
 
@@ -78,11 +79,16 @@ test('Firestore rules: read-only, DJ data for DJs, secrets for nobody', async ()
   const { dj, code } = await newParty();
   const guest = await browser();
   assert.equal(await guest.read(`parties/${code}`), 200, 'party is readable');
-  assert.equal(await guest.read(`parties/${code}/requests`), 200, 'requests are readable');
+  assert.equal(await guest.read(`parties/${code}/requests?pageSize=50`), 200, 'requests are readable');
+  const listAll = await fetch(`${FS}/parties/${code}:runQuery`, {
+    method: 'POST', headers: { Authorization: `Bearer ${guest.token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ structuredQuery: { from: [{ collectionId: 'requests' }] } }),
+  });
+  assert.equal(listAll.status, 403, 'lists need a limit');
   assert.equal(await guest.read(`parties/${code}/private/dj`), 403, 'guest cannot read DJ data');
   assert.equal(await dj.read(`parties/${code}/private/dj`), 200, 'DJ can read DJ data');
   assert.equal(await guest.read(`parties/${code}/requestMeta`), 403, 'guest cannot read requester names');
-  assert.equal(await dj.read(`parties/${code}/requestMeta`), 200);
+  assert.equal(await dj.read(`parties/${code}/requestMeta?pageSize=50`), 200);
   for (const who of [guest, dj]) {
     assert.equal(await who.read(`parties/${code}/private/secrets`), 403, 'nobody reads Spotify tokens');
     assert.equal(await who.read(`parties/${code}/guests`), 403);
@@ -200,6 +206,25 @@ test('a one-time DJ link signs in one device, once; only DJs can make one', asyn
   const other = await newParty();
   const t2 = (await dj('djInvite', { code })).data.token;
   assert.equal((await (await browser())('djLogin', { code: other.code, invite: t2 })).error, 'PERMISSION_DENIED');
+});
+
+test('wrong PINs lock the party\'s PIN login for an hour; DJ links still work', async () => {
+  const { dj, code, pin } = await newParty();
+  await admin.doc(`parties/${code}/private/secrets`).set({ pinFails: { hour: Math.floor(Date.now() / 3600_000), count: 100 } }, { merge: true });
+  assert.equal((await (await browser())('djLogin', { code, pin })).error, 'RESOURCE_EXHAUSTED', 'even the right PIN waits');
+  const { token } = (await dj('djInvite', { code })).data;
+  assert.deepEqual((await (await browser())('djLogin', { code, invite: token })).data, { ok: true });
+});
+
+test('a daily cap on new parties holds across instances', async () => {
+  const ref = admin.doc(`limits/create-${new Date().toISOString().slice(0, 10)}`);
+  const before = (await ref.get()).data();
+  await ref.set({ count: 100000 }, { merge: true });
+  try {
+    assert.equal((await (await browser())('createParty', { partyName: 'x', acceptTerms: true })).error, 'RESOURCE_EXHAUSTED');
+  } finally {
+    await ref.set({ count: before?.count || 0 }, { merge: true });
+  }
 });
 
 // ------------------------------------------------------------------ Spotify

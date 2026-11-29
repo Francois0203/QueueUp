@@ -5,12 +5,16 @@ import { logger } from 'firebase-functions';
 import { authorizeUrl, exchangeCode, clientFor, isClientId } from './spotify.js';
 import { fail, clean, randomCode, isPartyCode, limited, signTrack, verifyTrack, randomKey, timingSafeEqualStr } from './util.js';
 
-const TERMS_VERSION = '2026-11-24'; // bump when the Terms change materially
+const TERMS_VERSION = '2026-11-29'; // bump when the Terms change materially
 const IDLE_MS = 48 * 3600_000;      // parties idle this long are deleted
+const MAX_AGE_MS = 7 * 24 * 3600_000; // parties are deleted this long after creation, even if still busy
 const CLOSED_TTL_MS = 3 * 3600_000; // played/dismissed requests kept this long
 const QUEUED_TTL_MS = 2 * 3600_000; // 'Up next' songs that never played are cleared after this
 const INVITE_TTL_MS = 10 * 60_000;  // one-time DJ links work this long
 const UP_NEXT_SHOWN = 5;            // songs from Spotify's queue shown to guests
+const MAX_OPEN_REQUESTS = 300;      // pending requests per party: bounds what every guest's listener reads
+const MAX_GUESTS = 1000;            // guests counted per party (one write each)
+const PIN_FAILS_PER_HOUR = 100;     // wrong PINs per party per hour, across all instances
 
 // DJ links are stored hashed, so a leaked database copy can't be used to sign in.
 const sha256 = s => crypto.createHash('sha256').update(s).digest('hex');
@@ -38,6 +42,19 @@ function refs(code) {
     meta: party.collection('requestMeta'),                // requester names (DJ only)
     guests: party.collection('guests'),
   };
+}
+
+/**
+ * Global daily cap on new parties, stored in Firestore so it holds across instances and restarts.
+ * Read-then-increment can overshoot by a few under load, which is fine for a cost cap.
+ */
+async function checkDailyCreates() {
+  const perDay = Number(process.env.CREATE_LIMIT_PER_DAY) || 300;
+  const day = new Date().toISOString().slice(0, 10);
+  const ref = db().doc(`limits/create-${day}`);
+  if (((await ref.get()).data()?.count || 0) >= perDay) fail('resource-exhausted', 'QueueUp is very busy today. Try again tomorrow.');
+  // expireAt lets a Firestore TTL policy delete old counters.
+  return batch => batch.set(ref, { count: FieldValue.increment(1), expireAt: Timestamp.fromMillis(Date.now() + 2 * 86400_000) }, { merge: true });
 }
 
 async function loadParty(code) {
@@ -256,6 +273,7 @@ export const ops = {
       || limited('create:all', perHour * 20, 3600_000)) { // global cap per instance: bounds abuse cost
       fail('resource-exhausted', 'Too many parties created. Try again later.');
     }
+    const countCreate = await checkDailyCreates();
     const now = Date.now();
     const pin = String(crypto.randomInt(100000, 1000000));
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -273,6 +291,7 @@ export const ops = {
       });
       batch.set(r.dj, { pin, djUids: [uid], blocked: [], termsAccepted: { version: TERMS_VERSION, at: now, uid } });
       batch.set(r.secrets, { signKey: randomKey(), oauth: {} });
+      countCreate(batch);
       try {
         await batch.commit();
         return { code, pin };
@@ -284,8 +303,13 @@ export const ops = {
   },
 
   /** A guest opened the party page: counts unique guests (one write per guest, ever). */
-  async join({ code }, { uid }) {
-    const { r } = await loadParty(code);
+  async join({ code }, { uid, ip }) {
+    const { r, party } = await loadParty(code);
+    // Fresh anonymous IDs are free, so cap the writes a script can cause (extra guests just go uncounted).
+    if ((party.guestCount || 0) >= MAX_GUESTS || limited(`join:${ip}`, 60, 60_000) || limited(`join:${code}`, 200, 60_000)) {
+      await touch(r, code);
+      return { ok: true };
+    }
     try {
       await r.guests.doc(uid).create({ at: Date.now() });
       await r.party.update({ guestCount: FieldValue.increment(1) });
@@ -306,6 +330,8 @@ export const ops = {
     const key = `${code}:${query.toLowerCase()}`;
     let results = searchCache.get(key)?.exp > Date.now() ? searchCache.get(key).results : null;
     if (!results) {
+      // Per party, so many guest IDs together can't burn the DJ's Spotify quota.
+      if (limited(`spotify:search:${code}`, 60, 60_000)) fail('resource-exhausted', 'Lots of searching right now. Try again in a moment.');
       try { results = await withSpotify(code, r, c => c.search(query)); } catch (e) { spotifyFail(e); }
       searchCache.set(key, { results, exp: Date.now() + 5 * 60_000 });
       if (searchCache.size > 2000) searchCache.delete(searchCache.keys().next().value);
@@ -321,7 +347,8 @@ export const ops = {
     const s = party.settings || {};
     if (!isDj && dj.blocked?.includes(uid)) fail('permission-denied', 'The DJ isn’t taking requests from you right now.');
     if (!s.requestsOpen && !isDj) fail('failed-precondition', 'Requests are paused right now.');
-    if (limited(`req:${code}:${uid}`, 10, 60_000)) fail('resource-exhausted', 'Too many requests. Wait a moment.');
+    if (limited(`req:${code}:${uid}`, 10, 60_000) || limited(`req:${code}:${uid}:h`, 60, 3600_000)
+      || limited(`req:${code}`, 120, 60_000)) fail('resource-exhausted', 'Too many requests. Wait a moment.');
 
     let t;
     if (track) {
@@ -356,6 +383,9 @@ export const ops = {
       }
     }
 
+    const open = await r.requests.where('status', '==', 'pending').count().get();
+    if (open.data().count >= MAX_OPEN_REQUESTS) fail('resource-exhausted', 'The request list is full. Wait for the DJ to catch up.');
+
     const displayName = clean(name, 24);
     const ref = r.requests.doc();
     const batch = db().batch();
@@ -375,7 +405,7 @@ export const ops = {
     const { r, party, dj } = await loadDj(code, uid);
     if (dj.blocked?.includes(uid)) fail('permission-denied', 'The DJ isn’t taking votes from you right now.');
     if (!party.settings?.votingOpen) fail('failed-precondition', 'Voting is paused right now.');
-    if (limited(`vote:${code}:${uid}`, 60, 60_000)) fail('resource-exhausted', 'Easy there. Wait a moment.');
+    if (limited(`vote:${code}:${uid}`, 60, 60_000) || limited(`vote:${code}`, 600, 60_000)) fail('resource-exhausted', 'Easy there. Wait a moment.');
     const ref = r.requests.doc(String(id || 'x'));
     const doc = await ref.get();
     if (!doc.exists || doc.data().status !== 'pending') fail('not-found', 'That request is no longer open.');
@@ -458,11 +488,9 @@ export const ops = {
     for (const k of keys) {
       if (limited(k, 8, 60_000, false) || limited(`${k}:h`, 40, 3600_000, false)) fail('resource-exhausted', 'Too many attempts. Wait a few minutes.');
     }
-    if (limited(`pin:party:${code}`, 100, 3600_000, false)) fail('resource-exhausted', 'Too many attempts. Wait a few minutes.');
     const { r, dj } = await loadDj(code, uid);
     const wrong = message => {
       for (const k of keys) { limited(k, 8, 60_000); limited(`${k}:h`, 40, 3600_000); }
-      limited(`pin:party:${code}`, 100, 3600_000);
       fail('permission-denied', message);
     };
     if (invite) {
@@ -475,8 +503,17 @@ export const ops = {
         return found.exp > Date.now();
       });
       if (!ok) wrong('This DJ link has expired or was already used. Ask for a new one.');
-    } else if (!timingSafeEqualStr(String(pin ?? '').trim(), dj.pin)) {
-      wrong('Wrong PIN.');
+    } else {
+      // Per-party cap on wrong PINs, kept in Firestore so it holds across instances and restarts.
+      // PIN path only: one-time links can't be guessed, so a locked-out DJ can still add a device.
+      const hour = Math.floor(Date.now() / 3600_000);
+      const fails = (await r.secrets.get()).data()?.pinFails;
+      const count = fails?.hour === hour ? fails.count : 0;
+      if (count >= PIN_FAILS_PER_HOUR) fail('resource-exhausted', 'Too many wrong PINs for this party. Use a DJ link, or wait an hour.');
+      if (!timingSafeEqualStr(String(pin ?? '').trim().slice(0, 12), dj.pin)) {
+        await r.secrets.set({ pinFails: { hour, count: count + 1 } }, { merge: true });
+        wrong('Wrong PIN.');
+      }
     }
     const djUids = [...(dj.djUids || []).filter(u => u !== uid), uid].slice(-20);
     await r.dj.update({ djUids });
@@ -647,10 +684,22 @@ export const ops = {
   },
 };
 
-/** Daily: delete parties idle for 48 hours (data minimisation, and keeps storage free). */
+/**
+ * Hourly: delete parties idle for 48 hours or older than 7 days (data minimisation, keeps storage free).
+ * Works in batches until done or near the time limit, so a flood of parties can't outgrow it.
+ */
 export async function cleanupIdleParties() {
-  const cutoff = Date.now() - IDLE_MS;
-  const idle = await db().collection('parties').where('lastActive', '<', cutoff).limit(200).get();
-  for (const doc of idle.docs) await db().recursiveDelete(doc.ref);
-  logger.info(`Cleanup: removed ${idle.size} idle parties`);
+  const now = Date.now();
+  const parties = db().collection('parties');
+  const stopAt = now + 240_000;
+  let removed = 0;
+  for (const [field, cutoff] of [['lastActive', now - IDLE_MS], ['createdAt', now - MAX_AGE_MS]]) {
+    while (Date.now() < stopAt) {
+      const page = await parties.where(field, '<', cutoff).limit(100).get();
+      for (const doc of page.docs) await db().recursiveDelete(doc.ref);
+      removed += page.size;
+      if (page.size < 100) break;
+    }
+  }
+  logger.info(`Cleanup: removed ${removed} parties`);
 }

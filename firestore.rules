@@ -14,13 +14,16 @@ service cloud.firestore {
       allow get: if signedIn();
 
       // Requests are public within a party (title, votes, and a name only if the DJ allows it).
+      // Lists must carry a limit, so one listener can't read an unbounded collection.
       match /requests/{id} {
-        allow read: if signedIn();
+        allow get: if signedIn();
+        allow list: if signedIn() && request.query.limit <= 500;
       }
 
       // Requester names for the DJ.
       match /requestMeta/{id} {
-        allow read: if isDj(code);
+        allow get: if isDj(code);
+        allow list: if isDj(code) && request.query.limit <= 500;
       }
 
       // DJ data: PIN, blocked guests, Spotify account name. Signed-in DJs of this party only.
@@ -28,7 +31,7 @@ service cloud.firestore {
         allow get: if signedIn() && request.auth.uid in resource.data.djUids;
       }
 
-      // private/secrets (Spotify tokens, signing key) and guests: no client access at all.
+      // private/secrets (Spotify tokens, signing key, PIN lockout) and guests: no client access at all.
     }
   }
 }
