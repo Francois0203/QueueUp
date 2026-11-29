@@ -1,11 +1,22 @@
 import { motion } from 'motion/react';
-import { Icon } from '../Icon';
 import { spring } from '../../lib';
 import styles from './Logo.module.css';
 
+/** The Q whose tail is an upvote chevron. Same drawing as public/favicon.svg. */
+function Mark({ size }: { size: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 512 512" fill="none" stroke="currentColor" strokeWidth={50} strokeLinecap="round" strokeLinejoin="round">
+      <g transform="translate(20.48 20.48) scale(0.92)">
+        <path d="M243 379A136 136 0 1 1 379 243" />
+        <path d="M273 405L339 339L405 405" />
+      </g>
+    </svg>
+  );
+}
+
 interface Props {
   size?: number;
-  /** Equalizer bars instead of the note glyph. */
+  /** Equalizer bars instead of the Q mark. */
   animated?: boolean;
   /** Pop in on mount. */
   entrance?: boolean;
@@ -23,7 +34,7 @@ export function Logo({ size = 28, animated = false, entrance = false }: Props) {
     >
       {animated
         ? <span className={styles.bars} style={{ height: size * 0.4 }}><i /><i /><i /><i /></span>
-        : <Icon name="note" size={size * 0.56} strokeWidth={2.6} />}
+        : <Mark size={size} />}
     </motion.div>
   );
 }

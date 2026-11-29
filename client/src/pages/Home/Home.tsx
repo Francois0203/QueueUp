@@ -28,7 +28,7 @@ export function HomePage() {
       <Aura intense />
       <main className={styles.wrap}>
         <header className={styles.head}>
-          <Logo size={58} animated entrance />
+          <Logo size={58} entrance />
           <motion.h1 initial="hidden" animate="show" transition={{ staggerChildren: 0.06, delayChildren: 0.15 }}>
             {LINE_1.map((w, i) => word(w, i))}<br />
             {LINE_2.map((w, i) => word(w, i + 10))}
