@@ -22,7 +22,7 @@ They are a solid starting point, **not legal advice**. Have a lawyer in your jur
   **Do not** market QueueUp to venues or paid DJs, charge money for it, or run ads on it while it uses Spotify.
 - **Development mode only.** Each DJ uses their own development-mode Spotify app. Extended quota is not realistic, and commercial use isn't allowed in development mode anyway.
 - **Artwork must stay untouched**: no blurring, overlays, cropping or animation, and only lightly rounded corners. The UI's ambient effects are pure gradients and never use album art. If you redesign, keep it that way.
-- **Attribution and link-back.** Spotify metadata and artwork must link back to Spotify, with Spotify's logo shown. Artwork and "Open in Spotify" links do this. Spotify's guidance on per-item links is ambiguous; if you ever apply for anything with Spotify, ask their brand team to confirm.
+- **Attribution and link-back.** Spotify metadata and artwork must link back to Spotify, with Spotify's logo shown. Artwork and "Listen on Spotify" links (with the official icon) and the "Search powered by" line (with the full logo) do this. The logo files in `client/public/brand/` are unmodified from Spotify's kit. Spotify's guidance on per-item links is ambiguous; if you ever apply for anything with Spotify, ask their brand team to confirm.
 - **Don't store Spotify content longer than needed.** QueueUp keeps track metadata only for the life of a party (48 h idle, 7 days at most).
 
 ## Music licensing (the host's responsibility, and stated in the Terms)
