@@ -200,13 +200,17 @@ async function syncHeld(r) {
   const docs = queued.docs.map(d => d.data()).filter(viaSpotify);
   const held = docs.filter(x => sentAt(x) === 0).sort((a, b) => a.queuedAt - b.queuedAt);
   const sent = docs.filter(x => sentAt(x) > 0).sort((a, b) => sentAt(b) - sentAt(a))[0];
-  const hold = { held: held.slice(0, UP_NEXT_SHOWN).map(x => cleanTrack(x.track)), sentId: sent?.trackId || null };
+  const hold = {
+    held: held.slice(0, UP_NEXT_SHOWN).map(x => cleanTrack(x.track)),
+    waiting: held.length, // lets the send job find parties with songs to send
+    sentId: sent?.trackId || null,
+  };
   if (JSON.stringify(party.data()?.hold ?? null) !== JSON.stringify(hold)) await r.party.update({ hold });
 }
 
 /**
  * Send the next held song to Spotify once the current one is nearly over, one song at a time.
- * Relies on polls, which open QueueUp pages make every few seconds.
+ * Runs on polls from open QueueUp pages, and from sendHeldSongs when no page is watching.
  */
 const sendPaused = new Map(); // code -> time until which sending waits after a failure
 async function sendDue(code, r, party, np) {
@@ -330,6 +334,43 @@ async function markPlayed(r, trackId) {
   }
   await batch.commit();
   if (!queued.empty) await syncHeld(r);
+}
+
+/**
+ * Check Spotify for one party: refresh "now playing" and "Up next", close requests that played or
+ * went missing, and send the next held song when it's due. Returns what's playing, or undefined
+ * when Spotify couldn't be reached.
+ */
+async function syncSpotify(code, r, party) {
+  let np, queue;
+  try {
+    [np, queue] = await withSpotify(code, r, c => Promise.all([c.nowPlaying(), c.queue()]));
+  } catch (e) { if (e.httpErrorCode) throw e; return undefined; }
+  // Parties from before the send job lack the count it looks for.
+  if (party.hold && party.hold.waiting === undefined) await syncHeld(r);
+  const cur = party.nowPlaying;
+  const expected = cur ? (cur.isPlaying ? cur.progressMs + (Date.now() - cur.updatedAt) : cur.progressMs) : 0;
+  const changed = !np !== !cur
+    || (np && (np.track.id !== cur.track.id || np.isPlaying !== cur.isPlaying || Math.abs(expected - np.progressMs) > 2500));
+  // "Up next" mirrors Spotify's real queue (first few songs), so songs the DJ adds in Spotify show too,
+  // plus the songs QueueUp is still holding back.
+  const upNext = np ? mergeUpNext(queue, party.hold).slice(0, UP_NEXT_SHOWN).map(cleanTrack) : [];
+  const queueChanged = upNext.map(t => t.id).join() !== (party.upNext || []).map(t => t.id).join();
+  if (changed || queueChanged) {
+    await r.party.update({
+      ...(changed ? { nowPlaying: np ? { ...np, updatedAt: Date.now(), source: 'spotify' } : null } : {}),
+      ...(queueChanged ? { upNext } : {}),
+    });
+    if (changed && np) await markPlayed(r, np.track.id);
+  }
+  // Also check when the queue looks unchanged: a sent song that's missing would otherwise block
+  // every later request, because only one is sent at a time.
+  const sentId = party.hold?.sentId;
+  const sentMissing = sentId && np?.track.id !== sentId && !queue.some(t => t.id === sentId);
+  if (np && (queueChanged || sentMissing)) await clearRemoved(r, queue, np.track.id);
+  await sendDue(code, r, party, np).catch(e => logger.warn(`[${code}] send failed`, e.message));
+  await tidy(code, r).catch(e => logger.warn(`[${code}] tidy failed`, e.message));
+  return np;
 }
 
 const cleanTrack = t => ({
@@ -516,33 +557,7 @@ export const ops = {
     if (limited(`pollu:${uid}`, 30, 60_000) || limited(`poll:${code}`, 1, 3000)) return { ok: true };
     const { r, party } = await loadParty(code);
     if (!party.spotifyConnected) return { ok: true };
-    let np, queue;
-    try {
-      [np, queue] = await withSpotify(code, r, c => Promise.all([c.nowPlaying(), c.queue()]));
-    } catch (e) { if (e.httpErrorCode) throw e; return { ok: false }; }
-    const cur = party.nowPlaying;
-    const expected = cur ? (cur.isPlaying ? cur.progressMs + (Date.now() - cur.updatedAt) : cur.progressMs) : 0;
-    const changed = !np !== !cur
-      || (np && (np.track.id !== cur.track.id || np.isPlaying !== cur.isPlaying || Math.abs(expected - np.progressMs) > 2500));
-    // "Up next" mirrors Spotify's real queue (first few songs), so songs the DJ adds in Spotify show too,
-    // plus the songs QueueUp is still holding back.
-    const upNext = np ? mergeUpNext(queue, party.hold).slice(0, UP_NEXT_SHOWN).map(cleanTrack) : [];
-    const queueChanged = upNext.map(t => t.id).join() !== (party.upNext || []).map(t => t.id).join();
-    if (changed || queueChanged) {
-      await r.party.update({
-        ...(changed ? { nowPlaying: np ? { ...np, updatedAt: Date.now(), source: 'spotify' } : null } : {}),
-        ...(queueChanged ? { upNext } : {}),
-      });
-      if (changed && np) await markPlayed(r, np.track.id);
-    }
-    // Also check when the queue looks unchanged: a sent song that's missing would otherwise block
-    // every later request, because only one is sent at a time.
-    const sentId = party.hold?.sentId;
-    const sentMissing = sentId && np?.track.id !== sentId && !queue.some(t => t.id === sentId);
-    if (np && (queueChanged || sentMissing)) await clearRemoved(r, queue, np.track.id);
-    await sendDue(code, r, party, np).catch(e => logger.warn(`[${code}] send failed`, e.message));
-    await tidy(code, r).catch(e => logger.warn(`[${code}] tidy failed`, e.message));
-    return { ok: true };
+    return { ok: (await syncSpotify(code, r, party)) !== undefined };
   },
 
   // ---------------- DJ
@@ -789,4 +804,24 @@ export async function cleanupIdleParties() {
     }
   }
   logger.info(`Cleanup: removed ${removed} parties`);
+}
+
+/**
+ * Every minute: send held songs on time even when no QueueUp page is open (a phone screen locks,
+ * or the DJ switches to the Spotify app). If a song is due within the minute, wait for it.
+ */
+export async function sendHeldSongs() {
+  const snap = await db().collection('parties').where('hold.waiting', '>', 0).get();
+  await Promise.all(snap.docs.filter(d => d.data().spotifyConnected).map(async d => {
+    const code = d.id, r = refs(code);
+    try {
+      const np = await syncSpotify(code, r, d.data());
+      if (!np?.isPlaying || !np.track.durationMs) return;
+      // A little extra so the send lands inside the window, not just before it.
+      const wait = np.track.durationMs - np.progressMs - SEND_LEAD_MS + 2000;
+      if (wait <= 0 || wait > 50_000) return; // already handled above, or the next run's job
+      await new Promise(res => setTimeout(res, wait));
+      await syncSpotify(code, r, (await r.party.get()).data());
+    } catch (e) { logger.warn(`[${code}] send job failed`, e.message); }
+  }));
 }

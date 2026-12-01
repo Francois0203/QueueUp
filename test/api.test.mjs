@@ -501,6 +501,42 @@ test('"Up next" songs that never played are cleared after 2 hours', async () => 
   assert.equal((await fresh.get()).data().status, 'queued');
 });
 
+test('the send job sends held songs on time when no QueueUp page is open', async () => {
+  // Run the job in this process, against the same emulator and fake Spotify.
+  process.env.SPOTIFY_ACCOUNTS_URL = fake.accountsUrl;
+  process.env.SPOTIFY_API_URL = fake.apiUrl;
+  const { sendHeldSongs } = await import('../functions/src/ops.js');
+  const party = await newParty();
+  await connectSpotify(party);
+  const { code, dj } = party;
+  const g = await browser();
+  const [dreams, , background] = fake.tracks;
+  const { sig, ...track } = (await g('search', { code, q: 'job test' })).data.results.find(x => x.id === dreams.id);
+  const { id } = (await g('request', { code, track, sig })).data;
+  await dj('action', { code, id, action: 'queue' });
+  fake.state.upcoming = [];
+  fake.state.nowPlaying = background;
+  const sentAt = async () => (await admin.doc(`parties/${code}/requests/${id}`).get()).data().sentAt;
+  try {
+    // Plenty of the song left: nothing is sent. (Other test parties may send theirs: ignore those.)
+    fake.state.progressMs = 1000;
+    await sendHeldSongs();
+    assert.equal(await sentAt(), 0);
+
+    // 34 s left: the job waits about 6 s for the window, then sends. No page polled meanwhile.
+    fake.state.progressMs = 200_000 - 34_000;
+    const started = Date.now();
+    await sendHeldSongs();
+    assert.ok(Date.now() - started > 4000, 'waited for the window');
+    assert.ok(await sentAt() > 0);
+    assert.equal(fake.state.queued.at(-1), dreams.uri);
+  } finally {
+    fake.state.nowPlaying = null;
+    fake.state.progressMs = 1000;
+    fake.state.upcoming = [];
+  }
+});
+
 // ------------------------------------------------------------------ lifecycle
 
 test('ending a party deletes all its data; other parties live on', async () => {

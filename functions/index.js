@@ -5,7 +5,7 @@ import { initializeApp } from 'firebase-admin/app';
 import { setGlobalOptions, logger } from 'firebase-functions';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
-import { ops, cleanupIdleParties } from './src/ops.js';
+import { ops, cleanupIdleParties, sendHeldSongs } from './src/ops.js';
 
 initializeApp();
 
@@ -49,3 +49,6 @@ export const api = onCall(
 
 // Hourly so a flood of throwaway parties is cleared before it piles up; an empty run costs two reads.
 export const cleanup = onSchedule({ schedule: 'every 1 hours', memory: '256MiB', timeoutSeconds: 300, maxInstances: 1 }, cleanupIdleParties);
+
+// Sends queued requests to Spotify on time when no QueueUp page is open. An idle run is one query.
+export const sendHeld = onSchedule({ schedule: 'every 1 minutes', memory: '256MiB', timeoutSeconds: 120, maxInstances: 1 }, sendHeldSongs);

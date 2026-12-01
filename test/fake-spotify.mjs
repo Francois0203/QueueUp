@@ -12,9 +12,15 @@ export async function startFakeSpotify({ port = 0 } = {}) {
     queued: [],
     upcoming: [],                // the player's queue (tracks), as GET /me/player/queue shows it
     nowPlaying: null,
-    progressMs: 1000,            // how far into nowPlaying the player is (tracks last 200 s)
     seq: 0,
   };
+  // How far into nowPlaying the player is. Setting it starts the clock: it advances in real time,
+  // like a playing song, up to the end of the track (tracks last 200 s).
+  let progress = 1000, progressAt = Date.now();
+  Object.defineProperty(state, 'progressMs', {
+    get: () => Math.min(progress + Date.now() - progressAt, 199_000),
+    set: v => { progress = v; progressAt = Date.now(); },
+  });
   const tracks = [
     { id: 'track00000000000000001', name: 'Dreams', explicit: false, artists: [{ name: 'Fleetwood Mac' }] },
     { id: 'track00000000000000002', name: 'Rude Song', explicit: true, artists: [{ name: 'Some Band' }] },
