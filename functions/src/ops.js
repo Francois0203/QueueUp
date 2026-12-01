@@ -286,12 +286,13 @@ async function tidy(code, r) {
 }
 
 /**
- * The DJ removed a sent song from Spotify's queue: it's no longer coming, so stop showing it.
- * Only when Spotify listed the whole queue (fewer than 20 songs), and after a short grace period
- * because a song can take a moment to show up in Spotify's queue after it's added.
+ * A sent song is gone from Spotify's queue (the DJ removed it, or Spotify dropped it): it's no longer
+ * coming, so stop showing it and let the next request go. Only after a short grace period, because
+ * a song can take a moment to show up in Spotify's queue after it's added.
  */
 async function clearRemoved(r, queue, playingId) {
-  if (queue.length >= 20) return;
+  // Spotify lists at most about 20 songs, but songs added to the queue come before the playlist,
+  // so a sent song is in that list unless 20 or more songs were queued by hand ahead of it.
   const inQueue = new Set(queue.map(t => t.id));
   const now = Date.now();
   const queued = await r.requests.where('status', '==', 'queued').get();
@@ -533,8 +534,12 @@ export const ops = {
         ...(queueChanged ? { upNext } : {}),
       });
       if (changed && np) await markPlayed(r, np.track.id);
-      if (queueChanged && np) await clearRemoved(r, queue, np.track.id);
     }
+    // Also check when the queue looks unchanged: a sent song that's missing would otherwise block
+    // every later request, because only one is sent at a time.
+    const sentId = party.hold?.sentId;
+    const sentMissing = sentId && np?.track.id !== sentId && !queue.some(t => t.id === sentId);
+    if (np && (queueChanged || sentMissing)) await clearRemoved(r, queue, np.track.id);
     await sendDue(code, r, party, np).catch(e => logger.warn(`[${code}] send failed`, e.message));
     await tidy(code, r).catch(e => logger.warn(`[${code}] tidy failed`, e.message));
     return { ok: true };

@@ -414,6 +414,48 @@ test('queued songs are held until just before they play, so the DJ can still und
   }
 });
 
+test('a sent song missing from Spotify does not block later requests, even mid-playlist', async () => {
+  const party = await newParty();
+  await connectSpotify(party);
+  const { code, dj } = party;
+  const g = await browser();
+  const [dreams, other, background] = fake.tracks;
+  const { results } = (await g('search', { code, q: 'stuck test' })).data;
+  const ask = async t => {
+    const { sig, ...track } = results.find(x => x.id === t.id);
+    return (await g('request', { code, track, sig })).data.id;
+  };
+  const [a, b] = [await ask(dreams), await ask(other)];
+  const req = async id => (await admin.doc(`parties/${code}/requests/${id}`).get()).data();
+  const poll = async () => { await new Promise(r => setTimeout(r, 3100)); await dj('poll', { code }); };
+  const playlist = Array(20).fill(background); // a long playlist: Spotify lists 20 songs
+  fake.state.nowPlaying = background;
+  fake.state.progressMs = 190_000;
+  fake.state.upcoming = [...playlist];
+  const sentBefore = fake.state.queued.length;
+  try {
+    await dj('action', { code, id: a, action: 'queue' });
+    await new Promise(r => setTimeout(r, 5));
+    await dj('action', { code, id: b, action: 'queue' });
+    await poll();
+    assert.deepEqual(fake.state.queued.slice(sentBefore), [dreams.uri]);
+
+    // Spotify loses it, and the queue then stays the same. After the grace period it's cleared
+    // and the next request is sent.
+    fake.state.upcoming = [...playlist];
+    await poll();
+    await admin.doc(`parties/${code}/requests/${a}`).update({ sentAt: Date.now() - 3 * 60_000 });
+    await poll();
+    assert.equal((await req(a)).status, 'skipped');
+    await poll();
+    assert.deepEqual(fake.state.queued.slice(sentBefore), [dreams.uri, other.uri]);
+  } finally {
+    fake.state.nowPlaying = null;
+    fake.state.progressMs = 1000;
+    fake.state.upcoming = [];
+  }
+});
+
 test('closed requests expire; songs skipped in the queue are cleared', async () => {
   const { dj, code } = await newParty();
   const ask = async title => (await (await browser())('request', { code, title })).data.id;
