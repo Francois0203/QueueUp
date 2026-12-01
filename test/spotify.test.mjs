@@ -53,7 +53,7 @@ test('a 401 before expiry triggers one refresh + retry, not a disconnect', async
   await client.search('warm up');      // refreshes once, token now valid
   fake.expireAllTokens();               // Spotify invalidates it early
   const results = await client.search('again');
-  assert.equal(results.length, 2);
+  assert.equal(results.length, 3);
 });
 
 test('a refresh finishing after a disconnect does not reconnect', async () => {

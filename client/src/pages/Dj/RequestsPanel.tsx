@@ -20,7 +20,7 @@ export function RequestsPanel({ code, state, freshIds }: { code: string; state: 
     setBusy(`${r.id}:${action}`);
     try {
       await call('action', { code, id: r.id, action });
-      if (action === 'queue') { haptics.success(); toast(connected && r.track.uri ? 'Added to Spotify queue' : 'Queued'); }
+      if (action === 'queue') { haptics.success(); toast(connected && r.track.uri ? 'Queued. Sent to Spotify just before it plays' : 'Queued'); }
       if (action === 'block') toast('Guest blocked');
     } catch (e) {
       haptics.error();
@@ -64,16 +64,22 @@ export function RequestsPanel({ code, state, freshIds }: { code: string; state: 
       </AnimatePresence>
 
       {queued.length > 0 && <SectionHeader title="Queued" count={queued.length} />}
+      {queued.length > 0 && state.queueError && <p className={styles.tip}>{state.queueError}</p>}
       <ul className={styles.list}>
         <AnimatePresence mode="popLayout" initial={false}>
-          {queued.map(r => (
-            <SongRow key={r.id} track={r.track} variant="queued" detail={detail(r)}>
-              {connected && r.track.uri
-                ? <span className={styles.tag}>In Spotify queue</span>
-                : <Button size="sm" icon="play" loading={isBusy(r, 'playing')} onClick={() => act(r, 'playing')} aria-label="Mark as now playing"><span className={styles.lbl}>Playing</span></Button>}
-              <Button size="icon" variant="ghost" icon="undo" aria-label="Back to requests" onClick={() => act(r, 'restore')} />
-            </SongRow>
-          ))}
+          {queued.map(r => {
+            const viaSpotify = connected && r.track.uri;
+            // Spotify can't take a song back once it's sent, so only held songs can be undone.
+            const sent = viaSpotify && r.sentAt > 0;
+            return (
+              <SongRow key={r.id} track={r.track} variant="queued" detail={detail(r)}>
+                {viaSpotify
+                  ? <span className={sent ? styles.tag : styles.tagFaint}>{sent ? 'In Spotify queue' : 'Waiting'}</span>
+                  : <Button size="sm" icon="play" loading={isBusy(r, 'playing')} onClick={() => act(r, 'playing')} aria-label="Mark as now playing"><span className={styles.lbl}>Playing</span></Button>}
+                {!sent && <Button size="icon" variant="ghost" icon="undo" aria-label="Back to requests" onClick={() => act(r, 'restore')} />}
+              </SongRow>
+            );
+          })}
         </AnimatePresence>
       </ul>
 

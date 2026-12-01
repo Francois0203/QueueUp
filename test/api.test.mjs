@@ -244,10 +244,9 @@ test('a guest cannot fake song details or dodge the explicit filter', async () =
   assert.equal((await guest('request', { code, track: { ...track, uri: 'spotify:track:SOMETHING_ELSE' }, sig })).error, 'INVALID_ARGUMENT');
   assert.equal((await guest('request', { code, track, sig: 'forged' })).error, 'INVALID_ARGUMENT');
 
-  // The genuine one works, and queueing sends the real URI to Spotify.
+  // The genuine one works, and queueing accepts it.
   const { id } = (await guest('request', { code, track, sig })).data;
   assert.deepEqual((await dj('action', { code, id, action: 'queue' })).data, { ok: true });
-  assert.equal(fake.state.queued.at(-1), dreams.uri);
 
   // Explicit filter: hidden from search, and a previously signed explicit song is refused.
   const rude = (await guest('search', { code, q: 'rude' })).data.results.find(t => t.explicit);
@@ -327,24 +326,90 @@ test('"Up next" mirrors Spotify\'s queue; requests removed there are cleared', a
   const { sig, ...track } = t;
   const { id } = (await g('request', { code, track, sig })).data;
   fake.state.upcoming = [];
-  await dj('action', { code, id, action: 'queue' }); // lands in Spotify's queue
+  await dj('action', { code, id, action: 'queue' });
   const handQueued = fake.tracks.find(x => x.id !== t.id);
   fake.state.upcoming.push(handQueued); // the DJ adds a song in the Spotify app
   fake.state.nowPlaying = handQueued;
+  fake.state.progressMs = 190_000; // nearly over, so the held request is sent now
   try {
+    await new Promise(r => setTimeout(r, 3100)); // server checks Spotify at most every 3 s per party
+    await dj('poll', { code });
+    await new Promise(r => setTimeout(r, 3100));
     await dj('poll', { code });
     const upNext = async () => (await admin.doc(`parties/${code}`).get()).data().upNext.map(x => x.id);
-    assert.deepEqual(await upNext(), [t.id, handQueued.id], 'shows the request and the song added in Spotify');
+    // Sent after the DJ's own song was queued in Spotify, so it plays after it.
+    assert.deepEqual(await upNext(), [handQueued.id, t.id], 'shows the request and the song added in Spotify');
 
     // The DJ removes the requested song in Spotify. After the grace period it's cleared.
     fake.state.upcoming = [handQueued];
-    await admin.doc(`parties/${code}/requests/${id}`).update({ queuedAt: Date.now() - 3 * 60_000 });
+    await admin.doc(`parties/${code}/requests/${id}`).update({ sentAt: Date.now() - 3 * 60_000 });
     await new Promise(r => setTimeout(r, 3100)); // server checks Spotify at most every 3 s per party
     await dj('poll', { code });
     assert.deepEqual(await upNext(), [handQueued.id]);
     assert.equal((await admin.doc(`parties/${code}/requests/${id}`).get()).data().status, 'skipped');
   } finally {
     fake.state.nowPlaying = null;
+    fake.state.progressMs = 1000;
+    fake.state.upcoming = [];
+  }
+});
+
+test('queued songs are held until just before they play, so the DJ can still undo them', async () => {
+  const party = await newParty();
+  await connectSpotify(party);
+  const { code, dj } = party;
+  const g = await browser();
+  const [dreams, other, background] = fake.tracks;
+  const { results } = (await g('search', { code, q: 'hold test' })).data;
+  const ask = async t => {
+    const { sig, ...track } = results.find(x => x.id === t.id);
+    return (await g('request', { code, track, sig })).data.id;
+  };
+  const [a, b] = [await ask(dreams), await ask(other)];
+  const req = async id => (await admin.doc(`parties/${code}/requests/${id}`).get()).data();
+  const poll = async () => { await new Promise(r => setTimeout(r, 3100)); await dj('poll', { code }); };
+  const sentBefore = fake.state.queued.length;
+  fake.state.upcoming = [];
+  fake.state.nowPlaying = background;
+  fake.state.progressMs = 1000;
+  try {
+    // Queued, then undone while plenty of the current song is left: Spotify never hears of it.
+    await dj('action', { code, id: a, action: 'queue' });
+    await poll();
+    assert.equal(fake.state.queued.length, sentBefore, 'held, not sent yet');
+    assert.equal((await req(a)).sentAt, 0);
+    assert.deepEqual((await admin.doc(`parties/${code}`).get()).data().upNext.map(x => x.id), [dreams.id], 'guests still see it up next');
+    assert.deepEqual((await dj('action', { code, id: a, action: 'restore' })).data, { ok: true });
+    assert.equal((await req(a)).status, 'pending');
+
+    // Queue both. Near the end of the song only the oldest is sent: one at a time.
+    await dj('action', { code, id: b, action: 'queue' });
+    await new Promise(r => setTimeout(r, 5));
+    await dj('action', { code, id: a, action: 'queue' });
+    fake.state.progressMs = 190_000;
+    await poll();
+    assert.deepEqual(fake.state.queued.slice(sentBefore), [other.uri]);
+    assert.ok((await req(b)).sentAt > 0);
+    await poll();
+    assert.equal(fake.state.queued.length, sentBefore + 1, 'waits until the sent one plays');
+
+    // Once sent, it can't be taken back.
+    assert.equal((await dj('action', { code, id: b, action: 'restore' })).error, 'FAILED_PRECONDITION');
+    assert.equal((await req(b)).status, 'queued');
+
+    // The sent one plays; held songs aren't counted as skipped, and near its end the next one goes.
+    fake.state.nowPlaying = other;
+    fake.state.upcoming = [];
+    fake.state.progressMs = 1000;
+    await poll();
+    assert.equal((await req(b)).status, 'played');
+    assert.equal((await req(a)).status, 'queued');
+    fake.state.progressMs = 190_000;
+    await poll();
+    assert.deepEqual(fake.state.queued.slice(sentBefore), [other.uri, dreams.uri]);
+  } finally {
+    fake.state.nowPlaying = null;
+    fake.state.progressMs = 1000;
     fake.state.upcoming = [];
   }
 });

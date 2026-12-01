@@ -8,7 +8,7 @@ const LIST_LIMIT = 500;
 
 export type RoomStatus = 'connecting' | 'live' | 'reconnecting' | 'ended';
 
-interface RequestDoc { trackId: string; track: SongRequest['track']; status: SongRequest['status'] | 'dismissed' | 'skipped'; votes: string[]; byUid: string; byName: string; createdAt: number; queuedAt: number; playedAt: number }
+interface RequestDoc { trackId: string; track: SongRequest['track']; status: SongRequest['status'] | 'dismissed' | 'skipped'; votes: string[]; byUid: string; byName: string; createdAt: number; queuedAt: number; sentAt?: number; playedAt: number }
 
 /**
  * Live party state straight from Firestore (no server connection to keep open).
@@ -70,6 +70,7 @@ export function useRoom(code: string, { dj = false, enabled = true } = {}) {
       by: dj ? names.get(id) ?? data.byName ?? '' : data.byName ?? '',
       createdAt: data.createdAt,
       queuedAt: data.queuedAt || 0,
+      sentAt: data.sentAt ?? data.queuedAt ?? 0, // older requests were sent when queued
       playedAt: data.playedAt || 0,
     }));
     const rank = { queued: 0, pending: 1, played: 2 } as const;
@@ -93,6 +94,7 @@ export function useRoom(code: string, { dj = false, enabled = true } = {}) {
       listeners: party.guestCount ?? 0,
       serverTime: Date.now(),
       ...(dj ? {
+        queueError: (party.queueError as string | undefined) || undefined,
         guestUrl: `${window.location.origin}/p/${code}`,
         pin: djData?.pin,
         blockedCount: djData?.blocked?.length ?? 0,

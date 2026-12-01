@@ -21,6 +21,8 @@ export interface SongRequest {
   by: string;
   createdAt: number;
   queuedAt: number;
+  /** When it was sent to Spotify; 0 while QueueUp still holds it back. */
+  sentAt: number;
   playedAt: number;
 }
 
@@ -46,7 +48,7 @@ export interface RoomState {
   code: string;
   settings: PartySettings;
   nowPlaying: NowPlaying | null;
-  /** The next songs in the DJ's real Spotify queue (when Spotify is connected). */
+  /** The next songs: the DJ's real Spotify queue plus songs QueueUp holds back (when Spotify is connected). */
   upNext: Track[] | null;
   requests: SongRequest[];
   spotify: {
@@ -58,6 +60,8 @@ export interface RoomState {
   listeners: number;
   serverTime: number;
   // DJ only
+  /** Why the last held song couldn't be sent to Spotify. */
+  queueError?: string;
   guestUrl?: string;
   pin?: string;
   blockedCount?: number;

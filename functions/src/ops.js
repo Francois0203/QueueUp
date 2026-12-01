@@ -12,6 +12,7 @@ const CLOSED_TTL_MS = 3 * 3600_000; // played/dismissed requests kept this long
 const QUEUED_TTL_MS = 2 * 3600_000; // 'Up next' songs that never played are cleared after this
 const INVITE_TTL_MS = 10 * 60_000;  // one-time DJ links work this long
 const UP_NEXT_SHOWN = 5;            // songs from Spotify's queue shown to guests
+const SEND_LEAD_MS = 30_000;        // a held song is sent to Spotify when the current one has this long left
 const MAX_OPEN_REQUESTS = 300;      // pending requests per party: bounds what every guest's listener reads
 const MAX_GUESTS = 1000;            // guests counted per party (one write each)
 const PIN_FAILS_PER_HOUR = 100;     // wrong PINs per party per hour, across all instances
@@ -153,32 +154,101 @@ async function disconnect(code, r) {
   await batch.commit();
 }
 
+/** A Spotify error as [error code, message for the DJ]. */
+function spotifyError(e) {
+  if (e.status === 404) return ['failed-precondition', 'No active Spotify device. Open Spotify and start playing something first.'];
+  if (e.status === 403) return ['failed-precondition', 'Spotify refused to queue. Queuing needs Spotify Premium.'];
+  if (e.status === 429) return ['resource-exhausted', 'Spotify is busy. Try again in a few seconds.'];
+  if (e.revoked) return ['failed-precondition', 'Spotify disconnected. Reconnect it in Settings.'];
+  return ['unavailable', 'Spotify is unavailable right now.'];
+}
+
 function spotifyFail(e) {
   if (e.code && typeof e.code === 'string' && e.httpErrorCode) throw e; // already an HttpsError
-  if (e.status === 404) fail('failed-precondition', 'No active Spotify device. Open Spotify and start playing something first.');
-  if (e.status === 403) fail('failed-precondition', 'Spotify refused to queue. Queuing needs Spotify Premium.');
-  if (e.status === 429) fail('resource-exhausted', 'Spotify is busy. Try again in a few seconds.');
-  if (e.revoked) fail('failed-precondition', 'Spotify disconnected. Reconnect it in Settings.');
-  logger.error('Spotify error', e);
-  fail('unavailable', 'Spotify is unavailable right now.');
+  const [code, message] = spotifyError(e);
+  if (code === 'unavailable') logger.error('Spotify error', e);
+  fail(code, message);
 }
 
 // ---------------------------------------------------------------- helpers
 
-async function queueRequest(code, r, party, id, data) {
-  if (party.spotifyConnected && data.track.uri) {
-    try { await withSpotify(code, r, c => c.addToQueue(data.track.uri)); } catch (e) { spotifyFail(e); }
+// When a queued song was handed to Spotify (0 = still held here). Requests queued before holding
+// existed have no sentAt: they were sent the moment they were queued.
+const sentAt = x => x.sentAt ?? x.queuedAt ?? 0;
+const viaSpotify = x => Boolean(x.track?.uri);
+
+/**
+ * Spotify has no way to take a song back out of its queue. So QueueUp holds queued songs itself
+ * and sends each one only shortly before it's due (see sendDue). Until then the DJ can still undo it.
+ */
+async function queueRequest(r, party, id) {
+  const ref = r.requests.doc(id);
+  const data = (await ref.get()).data();
+  if (data?.status !== 'pending') return;
+  const now = Date.now();
+  const hold = party.spotifyConnected && viaSpotify(data);
+  await ref.update({ status: 'queued', queuedAt: now, sentAt: hold ? 0 : now });
+  if (hold) await syncHeld(r);
+}
+
+/**
+ * Keep a small summary of QueueUp's own queue on the party doc: the held songs in order, and the
+ * one already sent to Spotify. Polls read it from there instead of querying requests every time.
+ */
+async function syncHeld(r) {
+  const [party, queued] = await Promise.all([r.party.get(), r.requests.where('status', '==', 'queued').get()]);
+  const docs = queued.docs.map(d => d.data()).filter(viaSpotify);
+  const held = docs.filter(x => sentAt(x) === 0).sort((a, b) => a.queuedAt - b.queuedAt);
+  const sent = docs.filter(x => sentAt(x) > 0).sort((a, b) => sentAt(b) - sentAt(a))[0];
+  const hold = { held: held.slice(0, UP_NEXT_SHOWN).map(x => cleanTrack(x.track)), sentId: sent?.trackId || null };
+  if (JSON.stringify(party.data()?.hold ?? null) !== JSON.stringify(hold)) await r.party.update({ hold });
+}
+
+/**
+ * Send the next held song to Spotify once the current one is nearly over, one song at a time.
+ * Relies on polls, which open QueueUp pages make every few seconds.
+ */
+const sendPaused = new Map(); // code -> time until which sending waits after a failure
+async function sendDue(code, r, party, np) {
+  if (!party.hold?.held?.length || party.hold.sentId || !np?.isPlaying || !np.track.durationMs) return;
+  if (np.track.durationMs - np.progressMs > SEND_LEAD_MS) return;
+  if ((sendPaused.get(code) || 0) > Date.now()) return;
+  const queued = (await r.requests.where('status', '==', 'queued').get()).docs.filter(d => viaSpotify(d.data()));
+  if (queued.some(d => sentAt(d.data()) > 0)) return; // one is already on its way
+  const next = queued.filter(d => sentAt(d.data()) === 0).sort((a, b) => a.data().queuedAt - b.data().queuedAt)[0];
+  if (!next) return syncHeld(r);
+  // Claim it first, so two servers polling at once can't both send it, and an undo can't race it.
+  const claimed = await db().runTransaction(async tx => {
+    const x = (await tx.get(next.ref)).data();
+    if (x?.status !== 'queued' || sentAt(x) !== 0) return false;
+    tx.update(next.ref, { sentAt: Date.now() });
+    return true;
+  });
+  if (!claimed) return;
+  try {
+    await withSpotify(code, r, c => c.addToQueue(next.data().track.uri));
+    if (party.queueError) await r.party.update({ queueError: FieldValue.delete() });
+  } catch (e) {
+    logger.warn(`[${code}] sending to Spotify failed`, e.message);
+    sendPaused.set(code, Date.now() + 60_000);
+    await next.ref.update({ sentAt: 0 }).catch(() => {}); // still held: try again later
+    // The DJ isn't tapping anything when this fails, so show it in their console.
+    await r.party.update({ queueError: spotifyError(e)[1] });
   }
-  await r.requests.doc(id).update({ status: 'queued', queuedAt: Date.now() });
+  await syncHeld(r);
+}
+
+/** "Up next": Spotify's queue, with QueueUp's held songs placed after the one already sent. */
+function mergeUpNext(queue, hold) {
+  const held = hold?.held || [];
+  const i = hold?.sentId ? queue.findIndex(t => t.id === hold.sentId) : -1;
+  return [...queue.slice(0, i + 1), ...held, ...queue.slice(i + 1)];
 }
 
 async function maybeAutoQueue(code, r, party, id, votes) {
   const n = party.settings?.autoQueueAt || 0;
   if (n > 0 && votes >= n) {
-    const doc = await r.requests.doc(id).get();
-    if (doc.exists && doc.data().status === 'pending') {
-      try { await queueRequest(code, r, party, id, doc.data()); } catch (e) { logger.warn(`[${code}] auto-queue failed`, e.message); }
-    }
+    try { await queueRequest(r, party, id); } catch (e) { logger.warn(`[${code}] auto-queue failed`, e.message); }
   }
 }
 
@@ -212,10 +282,11 @@ async function tidy(code, r) {
   old.forEach(d => { batch.delete(d.ref); batch.delete(r.meta.doc(d.id)); });
   stale.forEach(d => closeRequest(batch, r, d.ref, 'skipped', now));
   await batch.commit();
+  if (stale.length) await syncHeld(r);
 }
 
 /**
- * The DJ removed a requested song from Spotify's queue: it's no longer coming, so stop showing it.
+ * The DJ removed a sent song from Spotify's queue: it's no longer coming, so stop showing it.
  * Only when Spotify listed the whole queue (fewer than 20 songs), and after a short grace period
  * because a song can take a moment to show up in Spotify's queue after it's added.
  */
@@ -226,17 +297,20 @@ async function clearRemoved(r, queue, playingId) {
   const queued = await r.requests.where('status', '==', 'queued').get();
   const gone = queued.docs.filter(d => {
     const x = d.data();
-    return x.track.uri && !inQueue.has(x.trackId) && x.trackId !== playingId && x.queuedAt < now - 2 * 60_000;
+    // Held songs aren't in Spotify's queue yet, so only sent ones count.
+    return viaSpotify(x) && sentAt(x) > 0 && sentAt(x) < now - 2 * 60_000 && !inQueue.has(x.trackId) && x.trackId !== playingId;
   });
   if (!gone.length) return;
   const batch = db().batch();
   gone.forEach(d => closeRequest(batch, r, d.ref, 'skipped', now));
   await batch.commit();
+  await syncHeld(r);
 }
 
 /**
  * A song started playing: close its requests as played. Spotify plays its queue in order, so if it
- * was queued, anything queued before it that hasn't played was skipped or removed: clear those too.
+ * was sent, anything sent before it that hasn't played was skipped or removed: clear those too.
+ * Held songs weren't sent, so they stay.
  */
 async function markPlayed(r, trackId) {
   const [mine, queued] = await Promise.all([
@@ -247,13 +321,14 @@ async function markPlayed(r, trackId) {
   const now = Date.now();
   const batch = db().batch();
   mine.forEach(d => closeRequest(batch, r, d.ref, 'played', now));
-  const at = Math.max(...mine.docs.map(d => (d.data().status === 'queued' ? d.data().queuedAt : 0)));
+  const at = Math.max(...mine.docs.map(d => (d.data().status === 'queued' ? sentAt(d.data()) : 0)));
   if (at > 0) {
     queued.docs
-      .filter(d => d.data().trackId !== trackId && d.data().queuedAt < at)
+      .filter(d => d.data().trackId !== trackId && sentAt(d.data()) > 0 && sentAt(d.data()) < at)
       .forEach(d => closeRequest(batch, r, d.ref, 'skipped', now));
   }
   await batch.commit();
+  if (!queued.empty) await syncHeld(r);
 }
 
 const cleanTrack = t => ({
@@ -448,8 +523,9 @@ export const ops = {
     const expected = cur ? (cur.isPlaying ? cur.progressMs + (Date.now() - cur.updatedAt) : cur.progressMs) : 0;
     const changed = !np !== !cur
       || (np && (np.track.id !== cur.track.id || np.isPlaying !== cur.isPlaying || Math.abs(expected - np.progressMs) > 2500));
-    // "Up next" mirrors Spotify's real queue (first few songs), so songs the DJ adds in Spotify show too.
-    const upNext = np ? queue.slice(0, UP_NEXT_SHOWN).map(cleanTrack) : [];
+    // "Up next" mirrors Spotify's real queue (first few songs), so songs the DJ adds in Spotify show too,
+    // plus the songs QueueUp is still holding back.
+    const upNext = np ? mergeUpNext(queue, party.hold).slice(0, UP_NEXT_SHOWN).map(cleanTrack) : [];
     const queueChanged = upNext.map(t => t.id).join() !== (party.upNext || []).map(t => t.id).join();
     if (changed || queueChanged) {
       await r.party.update({
@@ -459,6 +535,7 @@ export const ops = {
       if (changed && np) await markPlayed(r, np.track.id);
       if (queueChanged && np) await clearRemoved(r, queue, np.track.id);
     }
+    await sendDue(code, r, party, np).catch(e => logger.warn(`[${code}] send failed`, e.message));
     await tidy(code, r).catch(e => logger.warn(`[${code}] tidy failed`, e.message));
     return { ok: true };
   },
@@ -556,19 +633,23 @@ export const ops = {
     const now = Date.now();
     switch (action) {
       case 'queue':
-        await queueRequest(code, r, party, ref.id, data);
+        await queueRequest(r, party, ref.id);
         break;
-      case 'dismiss': {
-        const batch = db().batch();
-        closeRequest(batch, r, ref, 'dismissed', now);
-        await batch.commit();
-        break;
-      }
+      case 'dismiss':
       case 'restore': {
-        const batch = db().batch();
-        batch.update(ref, { status: 'pending', closedAt: FieldValue.delete(), expireAt: FieldValue.delete() });
-        batch.set(r.meta.doc(ref.id), { expireAt: FieldValue.delete() }, { merge: true });
-        await batch.commit();
+        // In a transaction so it can't race a poll that is sending this song to Spotify.
+        await db().runTransaction(async tx => {
+          const x = (await tx.get(ref)).data();
+          if (x?.status === 'queued' && viaSpotify(x) && sentAt(x) > 0 && party.spotifyConnected) {
+            fail('failed-precondition', 'Already sent to Spotify, which can’t take songs back. Skip it in Spotify when it plays.');
+          }
+          if (action === 'dismiss') closeRequest(tx, r, ref, 'dismissed', now);
+          else {
+            tx.update(ref, { status: 'pending', closedAt: FieldValue.delete(), expireAt: FieldValue.delete() });
+            tx.set(r.meta.doc(ref.id), { expireAt: FieldValue.delete() }, { merge: true });
+          }
+        });
+        if (data.status === 'queued') await syncHeld(r);
         break;
       }
       case 'playing':
@@ -621,6 +702,7 @@ export const ops = {
     const writer = db().bulkWriter();
     snap.forEach(d => { writer.delete(d.ref); writer.delete(r.meta.doc(d.id)); });
     await writer.close();
+    if (scope === 'all') await syncHeld(r);
     return { ok: true };
   },
 

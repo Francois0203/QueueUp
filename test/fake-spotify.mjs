@@ -12,11 +12,13 @@ export async function startFakeSpotify({ port = 0 } = {}) {
     queued: [],
     upcoming: [],                // the player's queue (tracks), as GET /me/player/queue shows it
     nowPlaying: null,
+    progressMs: 1000,            // how far into nowPlaying the player is (tracks last 200 s)
     seq: 0,
   };
   const tracks = [
     { id: 'track00000000000000001', name: 'Dreams', explicit: false, artists: [{ name: 'Fleetwood Mac' }] },
     { id: 'track00000000000000002', name: 'Rude Song', explicit: true, artists: [{ name: 'Some Band' }] },
+    { id: 'track00000000000000003', name: 'Background', explicit: false, artists: [{ name: 'House Band' }] },
   ].map(t => ({ ...t, type: 'track', uri: `spotify:track:${t.id}`, duration_ms: 200000, album: { name: 'Album', images: [] } }));
 
   const issue = () => {
@@ -67,7 +69,7 @@ export async function startFakeSpotify({ port = 0 } = {}) {
       return send(res, 200, { tracks: { items: tracks } });
     }
     if (url.pathname === '/v1/me/player/currently-playing') {
-      return state.nowPlaying ? send(res, 200, { item: state.nowPlaying, progress_ms: 1000, is_playing: true, currently_playing_type: 'track' }) : send(res, 204);
+      return state.nowPlaying ? send(res, 200, { item: state.nowPlaying, progress_ms: state.progressMs, is_playing: true, currently_playing_type: 'track' }) : send(res, 204);
     }
     if (req.method === 'GET' && url.pathname === '/v1/me/player/queue') {
       return send(res, 200, { currently_playing: state.nowPlaying, queue: state.upcoming });
